@@ -1,8 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id), canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
-const scopeSelect=$('go-scope'),unitSelect=$('go-unit'),timeSelect=$('go-time'),scaleSelect=$('go-scale'),ranking=$('go-ranking'),legend=$('go-legend'),summary=$('go-summary'),popup=$('popup');
+const scopeSelect=$('go-scope'),unitSelect=$('go-unit'),metricSelect=$('go-metric'),timeSelect=$('go-time'),scaleSelect=$('go-scale'),ranking=$('go-ranking'),legend=$('go-legend'),summary=$('go-summary'),popup=$('popup');
 const rad=Math.PI/180, CELL=.025;
-let roads=[],rail=[],water=[],places=[],cityPlaces=[],activePlaces=[],scope=[],activeScope=[],allScopeUnion=null,cityScope=null,scopeUnion=null,wards=[],wardLabels=[],areas=[],groups=[],allGroups=[],cityGroups=[],wardGroups=[],wardMode=false,osakaOnly=false,index={},world=null,width=1,height=1,dpr=1,centerX=0,centerY=0,scale=1,minScale=1,ready=false,queued=false,selected=null;
+let roads=[],rail=[],water=[],places=[],cityPlaces=[],activePlaces=[],scope=[],activeScope=[],allScopeUnion=null,cityScope=null,scopeUnion=null,wards=[],wardLabels=[],areas=[],groups=[],allGroups=[],cityGroups=[],wardGroups=[],wardMode=false,osakaOnly=false,densityMode=false,index={},world=null,width=1,height=1,dpr=1,centerX=0,centerY=0,scale=1,minScale=1,ready=false,queued=false,selected=null;
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
 function merc(lon,lat){return [lon,Math.log(Math.tan(Math.PI/4+clamp(lat,-85,85)*rad/2))/rad]}
 function screen(p){return [(p[0]-centerX)*scale+width/2,(centerY-p[1])*scale+height/2]}
@@ -111,16 +111,21 @@ function render(){queued=false;ctx.clearRect(0,0,width,height);ctx.fillStyle='#e
 function queue(){if(!queued){queued=true;requestAnimationFrame(render)}}
 function duration(){return timeSelect.value==='all'?24:timeSelect.value[0]==='b'?4:1}
 function count(a){const v=timeSelect.value;if(v==='all')return a.total;const start=Number(v.slice(1));return v[0]==='h'?Number(a.hours[start]||0):a.hours.slice(start,start+4).reduce((s,x)=>s+Number(x||0),0)}
-// Relative mode gives more resolution to the busiest locations; fixed mode is unchanged.
+function density(a,n=count(a)){return a.area_m2>0?n*100/a.area_m2:0}
+function metric(a,n=count(a)){return densityMode?density(a,n):n}
+const fmtDensity=v=>Number(v).toLocaleString('ja-JP',{maximumSignificantDigits:5});
+const fmtDensityShort=v=>Number(v).toLocaleString('ja-JP',{maximumSignificantDigits:4});
+// Count mode is preserved; normalized density has separate fixed thresholds in its own units.
 const COLORS=['#a50f15','#d52b25','#ef5128','#f98732','#ffb72d','#f2d849','#a4cd63','#56b6a4','#65a7d5','#bcd6e8'];
 const FIXED=[160,80,40,20,10,5,2,1,.5,0];
+const DENSITY_FIXED=[.25,.15,.10,.06,.03,.015,.007,.003,.001,0];
 const RANK_LIMITS=[1,2,3,5,10,15,20,30,50,75,100,150,200,400,800,1000,1500,Infinity];
 const RANK_COLORS=['#710007','#a0000c','#c4151b','#e32d26','#f45c27','#fa9525','#facd42','#e0df48','#b8d64e','#87ca4d','#57b75e','#33a879','#1c9e97','#2d9fb4','#438bc2','#71a3d1','#9ebfdd','#c3d9eb'];
 // Ward mode has only 24 members: use the full red-to-light-blue range at nine levels.
 const WARD_LIMITS=[1,2,3,5,8,12,16,20,Infinity];
 const WARD_COLORS=[RANK_COLORS[0],RANK_COLORS[1],RANK_COLORS[3],RANK_COLORS[5],RANK_COLORS[6],RANK_COLORS[8],RANK_COLORS[11],RANK_COLORS[14],RANK_COLORS[17]];
 function makeBins(sorted,fixed,ward=wardMode){
- if(fixed)return FIXED.map((min,i)=>({min,color:COLORS[i],label:i===9?'0超～0.5未満':i===0?'160以上':min+'～'+FIXED[i-1]+'未満'}));
+ if(fixed){const limits=densityMode?DENSITY_FIXED:FIXED;return limits.map((min,i)=>({min,color:COLORS[i],label:i===limits.length-1?'0超～'+limits[i-1]+'未満':i===0?min+'以上':min+'～'+limits[i-1]+'未満'}))}
  if(!sorted.length)return [];
  const bins=[];let covered=0,previous=Infinity;
  const limits=ward?WARD_LIMITS:RANK_LIMITS,palette=ward?WARD_COLORS:RANK_COLORS;
@@ -132,7 +137,7 @@ function makeBins(sorted,fixed,ward=wardMode){
   // Never split equal counts into different colours. Extend the effective rank boundary for ties.
   while(end<sorted.length&&sorted[end].value===min)end++;
   const from=covered+1,rank=from===end?from.toLocaleString()+'位':from.toLocaleString()+'～'+end.toLocaleString()+'位';
-  const label=previous===Infinity?min.toLocaleString()+'件以上':min===previous-1?min.toLocaleString()+'件':min.toLocaleString()+'～'+(previous-1).toLocaleString()+'件';
+  const label=densityMode?(previous===Infinity?fmtDensity(min)+'以上':fmtDensity(min)+'～'+fmtDensity(previous)+'未満'):(previous===Infinity?min.toLocaleString()+'件以上':min===previous-1?min.toLocaleString()+'件':min.toLocaleString()+'～'+(previous-1).toLocaleString()+'件');
   bins.push({min,color:palette[i],label,rank,from,end});previous=min;covered=end;
  });
  return bins
@@ -140,7 +145,7 @@ function makeBins(sorted,fixed,ward=wardMode){
 function colorFor(value,bins,fixed){if(value<=0)return '#e7ebed';const v=fixed?value/duration():value;return bins.find(b=>v>=b.min)?.color||(fixed?COLORS.at(-1):RANK_COLORS.at(-1))}
 function makeLegend(bins,fixed){
  legend.replaceChildren();
- const head=document.createElement('div');head.className='legend-title';head.textContent=fixed?'選択時間帯の1時間当たり（集計期間累計）':'取得実績の順位・件数（同件数は同色）';legend.append(head);
+ const head=document.createElement('div');head.className='legend-title';head.textContent=densityMode?(fixed?'100㎡・1時間当たり（集計期間累計）':'順位・密度（件/100㎡、集計期間累計）'):(fixed?'選択時間帯の1時間当たり（集計期間累計）':'取得実績の順位・件数（同件数は同色）');legend.append(head);
  const list=document.createElement('div');list.className='legend-grid'+(fixed?'':' rank-legend');
  for(const b of bins){
   const row=document.createElement('div');row.className='legend-item';const sw=document.createElement('span');sw.className='swatch';sw.style.background=b.color;
@@ -154,26 +159,40 @@ function applyView(fit){
  if(!ready)return;
  osakaOnly=scopeSelect.value==='osaka';wardMode=osakaOnly&&unitSelect.value==='ward';
  $('unit-control').hidden=!osakaOnly;unitSelect.disabled=!osakaOnly;
+ $('metric-control').hidden=wardMode;metricSelect.disabled=wardMode;
  groups=wardMode?wardGroups:osakaOnly?cityGroups:allGroups;
  index.areas=wardMode?index.wardAreas:osakaOnly?index.cityTownAreas:index.allAreas;
  scopeUnion=osakaOnly?cityScope:allScopeUnion;
  activeScope=osakaOnly?[cityScope]:scope;activePlaces=osakaOnly?cityPlaces:places;
  const b=scopeUnion.bounds,mx=(b[2]-b[0])*.045,my=(b[3]-b[1])*.045;world=[b[0]-mx,b[1]-my,b[2]+mx,b[3]+my];
- $('rank-heading').textContent='取得実績 上位10'+(wardMode?'区':'町丁目');
- $('relative-option').textContent='順位・件数差（最大'+(wardMode?'9':'18')+'段階・推奨）';
  $('unit-note').textContent=wardMode?'区内の町丁目を合算。固定評価は町丁目と同じ件数基準のため、順位・件数差を推奨します。':'';
  $('unit-note').hidden=!wardMode;
  $('scope-note').textContent=osakaOnly?'対象：大阪市24区。大阪市の地図反映実績371,415件／1,879町丁目。70町名は所在地の暫定推定。':'対象：大阪市域交通圏8市。地図反映実績446,884件／3,999町丁目。180町名は所在地の暫定推定。';
  if(fit)fitWorld();else constrain();update();
 }
-function update(){if(!ready)return;const sorted=groups.map(a=>({a,value:count(a)})).filter(x=>x.value>0).sort((x,y)=>y.value-x.value||x.a.city.localeCompare(y.a.city,'ja')||x.a.town.localeCompare(y.a.town,'ja'));
+function update(){if(!ready)return;
+ densityMode=!wardMode&&metricSelect.value==='density';
+ $('rank-heading').textContent=(densityMode?'100㎡当たり取得実績':'取得実績')+' 上位10'+(wardMode?'区':'町丁目');
+ $('relative-option').textContent='順位・'+(densityMode?'密度':'件数')+'差（最大'+(wardMode?'9':'18')+'段階・推奨）';
+ $('fixed-option').textContent=densityMode?'100㎡・1時間当たり（固定10段階）':'1時間当たりの固定評価（10段階）';
+ $('density-note').hidden=!densityMode;
+ const rows=groups.map(a=>{const n=count(a);return {a,count:n,value:metric(a,n)}});
+ const sorted=rows.filter(x=>x.value>0).sort((x,y)=>y.value-x.value||x.a.city.localeCompare(y.a.city,'ja')||x.a.town.localeCompare(y.a.town,'ja'));
  const fixed=scaleSelect.value==='fixed',bins=makeBins(sorted,fixed);let total=0;
- for(const a of groups){const v=count(a);total+=v;for(const layer of a.layers){layer.value=v;layer.color=colorFor(v,bins,fixed)}}
- ranking.replaceChildren();sorted.slice(0,10).forEach((x,i)=>{const b=document.createElement('button');b.className='rank';const sw=document.createElement('span');sw.className='swatch';sw.style.background=colorFor(x.value,bins,fixed);const n=document.createElement('span');n.className='name';n.textContent=(i+1)+'位 '+x.a.city.replace(/^大阪市/,'')+(x.a.town?' '+x.a.town:'');const amt=document.createElement('b');amt.textContent=x.value.toLocaleString()+'件';b.append(sw,n,amt);b.onclick=()=>zoomTo(x.a);ranking.append(b)});
+ for(const x of rows){total+=x.count;for(const layer of x.a.layers){layer.value=x.value;layer.color=colorFor(x.value,bins,fixed)}}
+ ranking.replaceChildren();sorted.slice(0,10).forEach((x,i)=>{
+  const b=document.createElement('button');b.className='rank';const sw=document.createElement('span');sw.className='swatch';sw.style.background=colorFor(x.value,bins,fixed);
+  const n=document.createElement('span');n.className='name';n.textContent=(i+1)+'位 '+x.a.city.replace(/^大阪市/,'')+(x.a.town?' '+x.a.town:'');
+  const amt=document.createElement('b');
+  if(densityMode){amt.className='rank-density';const v=document.createElement('span');v.textContent=fmtDensityShort(x.value)+'件/100㎡';const c=document.createElement('small');c.textContent='実績 '+x.count.toLocaleString()+'件';amt.append(v,c)}
+  else amt.textContent=x.count.toLocaleString()+'件';
+  b.append(sw,n,amt);b.onclick=()=>zoomTo(x.a);ranking.append(b)
+ });
  if(!sorted.length)ranking.textContent='この時間帯の取得実績はありません';
  makeLegend(bins,fixed);summary.textContent='地図表示分：'+total.toLocaleString()+'件 ／ 実績あり：'+sorted.length.toLocaleString()+(wardMode?'区':'町丁目');closePopup();queue()
 }
 function showPopup(a,x,y){selected=a;popup.replaceChildren();const t=document.createElement('strong');t.textContent=a.city+(a.town?' '+a.town:'');const d=document.createElement('div');d.textContent='選択時間帯：'+count(a).toLocaleString()+'件';const e=document.createElement('div');e.textContent='24時間合計：'+a.total.toLocaleString()+'件';popup.append(t,d,e);
+ if(!a.isWard&&a.area_m2>0){const area=document.createElement('div');area.textContent='町丁目面積：'+Math.round(a.area_m2).toLocaleString()+'㎡';const den=document.createElement('div');den.textContent='選択時間帯の密度：'+fmtDensityShort(density(a))+'件/100㎡';popup.append(area,den)}
  if(a.isWard){const p=document.createElement('div');p.textContent='区内の'+a.townCount.toLocaleString()+'町丁目の合計';popup.append(p);if(a.provisionalCount){const note=document.createElement('div');note.textContent='※所在地暫定推定の'+a.provisionalCount+'町名を含む';popup.append(note)}}
  else if(a.provisional){const p=document.createElement('div');p.textContent='※所在地は候補から暫定推定';popup.append(p)}
  popup.hidden=false;const r=canvas.getBoundingClientRect(),w=popup.offsetWidth,h=popup.offsetHeight;
@@ -189,7 +208,7 @@ $('zin').onclick=()=>zoomAt(1.65,width/2,height/2);$('zout').onclick=()=>zoomAt(
 for(const id of ['layer-roads','layer-rail','layer-water','layer-places'])$(id).onchange=queue;
 for(let h=0;h<24;h+=4){const o=document.createElement('option');o.value='b'+h;o.textContent=String(h).padStart(2,'0')+':00～'+String(h+3).padStart(2,'0')+':59（4時間）';timeSelect.append(o)}
 for(let h=0;h<24;h++){const o=document.createElement('option');o.value='h'+h;o.textContent=String(h).padStart(2,'0')+':00～'+String(h).padStart(2,'0')+':59（1時間）';timeSelect.append(o)}
-timeSelect.onchange=update;scaleSelect.onchange=update;scopeSelect.onchange=()=>applyView(true);unitSelect.onchange=()=>applyView(false);
+timeSelect.onchange=update;scaleSelect.onchange=update;metricSelect.onchange=update;scopeSelect.onchange=()=>applyView(true);unitSelect.onchange=()=>applyView(false);
 canvas.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.deltaY<0?1.3:1/1.3,...eventPoint(e))},{passive:false});
 // Hit test in projected world coordinates, independent of devicePixelRatio, CSS scale and canvas transform.
 function inRing(p,ring){let inside=false;const [x,y]=p;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside}return inside}
@@ -212,13 +231,13 @@ async function init(){try{
  wards=preprocess(files[6]);if(!cityScope||wards.length!==24)throw Error('大阪市・24区の境界を確認できません');
  wardLabels=wards.map(a=>({name:a.props.city.replace(/^大阪市/,''),p:merc(...a.props.label),kind:'ward'}));
  cityPlaces=places.filter(p=>inPolygon(p.p,cityScope));
- const map=new Map();for(const layer of areas){const p=layer.props,key=p.city+'|'+p.town;let a=map.get(key);if(!a){a={city:p.city,town:p.town,hours:p.hours,total:p.total,provisional:!!p.provisional,layers:[]};map.set(key,a)}a.layers.push(layer);layer.group=a}allGroups=[...map.values()];
+ const map=new Map();for(const layer of areas){const p=layer.props,key=p.city+'|'+p.town;let a=map.get(key);if(!a){a={city:p.city,town:p.town,hours:p.hours,total:p.total,area_m2:Number(p.area_m2),provisional:!!p.provisional,layers:[]};if(!Number.isFinite(a.area_m2)||a.area_m2<=0)throw Error('町丁目面積がありません：'+p.city+' '+p.town);map.set(key,a)}a.layers.push(layer);layer.group=a}allGroups=[...map.values()];
  const wardMap=new Map(wards.map(layer=>{const a={city:layer.props.city,town:'',hours:Array(24).fill(0),total:0,provisionalCount:0,townCount:0,isWard:true,layers:[layer]};layer.group=a;return [a.city,a]}));
  cityGroups=allGroups.filter(a=>wardMap.has(a.city));
  for(const a of cityGroups){const g=wardMap.get(a.city);g.townCount++;g.total+=Number(a.total);g.provisionalCount+=Number(a.provisional);a.hours.forEach((v,h)=>g.hours[h]+=Number(v||0))}
  wardGroups=[...wardMap.values()];
  index={roads:grid(roads),rail:grid(rail),allAreas:grid(areas),cityTownAreas:grid(areas.filter(a=>wardMap.has(a.props.city))),wardAreas:grid(wards),water:grid(water)};
- ready=true;applyView(true);$('loading').remove();console.info('GO Map Ver.5.1',allGroups.length,'町丁目、大阪市',cityGroups.length,'町丁目、',wardGroups.length,'区');
+ ready=true;applyView(true);$('loading').remove();console.info('GO Map Ver.5.2',allGroups.length,'町丁目、大阪市',cityGroups.length,'町丁目、',wardGroups.length,'区');
  }catch(e){$('loading').textContent='地図の読み込みに失敗しました。オンラインで再読込してください。 '+e.message;console.error(e)}}
 resize();if(width<=650)setPanel(true);addEventListener('resize',resize);if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
 init();if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').then(async()=>{await navigator.serviceWorker.ready;$('offline-status').textContent='オフライン利用準備完了';}).catch(()=>{$('offline-status').textContent='オフラインの準備に失敗しました';})}
