@@ -63,10 +63,16 @@ function drawRail(visible){const a=visible.filter(v=>v.props.railway!=='subway')
 }
 function drawWater(visible){
  const river=[],canal=[],stream=[];
- for(const a of visible){if(a.polygons){ctx.beginPath();path(a);ctx.fillStyle='#9bcbe6';ctx.fill('evenodd');ctx.strokeStyle='#79b0cf';ctx.lineWidth=.45;ctx.stroke()}else if(a.props.kind==='river')river.push(a);else if(a.props.kind==='canal')canal.push(a);else if(scale>=5300)stream.push(a)}
- strokeBatch(river,'#75b5d7',scale>7000?1.8:1.15);
- strokeBatch(canal,'#81bbd9',scale>7000?1.3:.8);
- strokeBatch(stream,'#94c6de',.7);
+ // Sea is drawn before inland waterways, all inside the selected administrative mask.
+ for(const a of visible)if(a.props.kind==='sea'&&a.polygons){ctx.beginPath();path(a);ctx.fillStyle='#255c94';ctx.fill('evenodd');ctx.strokeStyle='#1b4e80';ctx.lineWidth=.75;ctx.stroke()}
+ for(const a of visible){
+  if(a.props.kind==='sea')continue;
+  if(a.polygons){ctx.beginPath();path(a);ctx.fillStyle='#2f70aa';ctx.fill('evenodd');ctx.strokeStyle='#225b92';ctx.lineWidth=.65;ctx.stroke()}
+  else if(a.props.kind==='river')river.push(a);else if(a.props.kind==='canal')canal.push(a);else if(scale>=5300)stream.push(a)
+ }
+ strokeBatch(river,'#28659e',scale>7000?2.1:1.5);
+ strokeBatch(canal,'#377bb3',scale>7000?1.6:1.05);
+ strokeBatch(stream,'#4a87bb',.9);
 }
 function drawLabels(showPlaces=true){const occupied=[];
  function label(p){
@@ -212,7 +218,7 @@ async function init(){try{
  for(const a of cityGroups){const g=wardMap.get(a.city);g.townCount++;g.total+=Number(a.total);g.provisionalCount+=Number(a.provisional);a.hours.forEach((v,h)=>g.hours[h]+=Number(v||0))}
  wardGroups=[...wardMap.values()];
  index={roads:grid(roads),rail:grid(rail),allAreas:grid(areas),cityTownAreas:grid(areas.filter(a=>wardMap.has(a.props.city))),wardAreas:grid(wards),water:grid(water)};
- ready=true;applyView(true);$('loading').remove();console.info('GO Map Ver.5.0',allGroups.length,'町丁目、大阪市',cityGroups.length,'町丁目、',wardGroups.length,'区');
+ ready=true;applyView(true);$('loading').remove();console.info('GO Map Ver.5.1',allGroups.length,'町丁目、大阪市',cityGroups.length,'町丁目、',wardGroups.length,'区');
  }catch(e){$('loading').textContent='地図の読み込みに失敗しました。オンラインで再読込してください。 '+e.message;console.error(e)}}
 resize();if(width<=650)setPanel(true);addEventListener('resize',resize);if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
 init();if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').then(async()=>{await navigator.serviceWorker.ready;$('offline-status').textContent='オフライン利用準備完了';}).catch(()=>{$('offline-status').textContent='オフラインの準備に失敗しました';})}
