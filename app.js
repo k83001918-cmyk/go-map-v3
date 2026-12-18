@@ -159,19 +159,20 @@ function applyView(fit){
  if(!ready)return;
  osakaOnly=scopeSelect.value==='osaka';wardMode=osakaOnly&&unitSelect.value==='ward';
  $('unit-control').hidden=!osakaOnly;unitSelect.disabled=!osakaOnly;
- $('metric-control').hidden=wardMode;metricSelect.disabled=wardMode;
+ $('metric-control').hidden=false;metricSelect.disabled=false;
  groups=wardMode?wardGroups:osakaOnly?cityGroups:allGroups;
  index.areas=wardMode?index.wardAreas:osakaOnly?index.cityTownAreas:index.allAreas;
  scopeUnion=osakaOnly?cityScope:allScopeUnion;
  activeScope=osakaOnly?[cityScope]:scope;activePlaces=osakaOnly?cityPlaces:places;
  const b=scopeUnion.bounds,mx=(b[2]-b[0])*.045,my=(b[3]-b[1])*.045;world=[b[0]-mx,b[1]-my,b[2]+mx,b[3]+my];
- $('unit-note').textContent=wardMode?'区内の町丁目を合算。固定評価は町丁目と同じ件数基準のため、順位・件数差を推奨します。':'';
- $('unit-note').hidden=!wardMode;
  $('scope-note').textContent=osakaOnly?'対象：大阪市24区。大阪市の地図反映実績371,415件／1,879町丁目。70町名は所在地の暫定推定。':'対象：大阪市域交通圏8市。地図反映実績446,884件／3,999町丁目。180町名は所在地の暫定推定。';
  if(fit)fitWorld();else constrain();update();
 }
 function update(){if(!ready)return;
- densityMode=!wardMode&&metricSelect.value==='density';
+ densityMode=metricSelect.value==='density';
+ $('unit-note').textContent=wardMode?(densityMode?'区全体の面積当たりで比較します。固定評価は町丁目と同じ密度基準です。':'区内の町丁目を合算。固定評価は町丁目と同じ件数基準のため、順位・件数差を推奨します。'):'';
+ $('unit-note').hidden=!wardMode;
+ $('density-note').textContent='取得件数 ÷ '+(wardMode?'区全体':'町丁目')+'の境界面積（㎡）× 100。水域を含む面積で、集計期間の累計です。';
  $('rank-heading').textContent=(densityMode?'100㎡当たり取得実績':'取得実績')+' 上位10'+(wardMode?'区':'町丁目');
  $('relative-option').textContent='順位・'+(densityMode?'密度':'件数')+'差（最大'+(wardMode?'9':'18')+'段階・推奨）';
  $('fixed-option').textContent=densityMode?'100㎡・1時間当たり（固定10段階）':'1時間当たりの固定評価（10段階）';
@@ -192,7 +193,7 @@ function update(){if(!ready)return;
  makeLegend(bins,fixed);summary.textContent='地図表示分：'+total.toLocaleString()+'件 ／ 実績あり：'+sorted.length.toLocaleString()+(wardMode?'区':'町丁目');closePopup();queue()
 }
 function showPopup(a,x,y){selected=a;popup.replaceChildren();const t=document.createElement('strong');t.textContent=a.city+(a.town?' '+a.town:'');const d=document.createElement('div');d.textContent='選択時間帯：'+count(a).toLocaleString()+'件';const e=document.createElement('div');e.textContent='24時間合計：'+a.total.toLocaleString()+'件';popup.append(t,d,e);
- if(!a.isWard&&a.area_m2>0){const area=document.createElement('div');area.textContent='町丁目面積：'+Math.round(a.area_m2).toLocaleString()+'㎡';const den=document.createElement('div');den.textContent='選択時間帯の密度：'+fmtDensityShort(density(a))+'件/100㎡';popup.append(area,den)}
+ if(a.area_m2>0){const area=document.createElement('div');area.textContent=(a.isWard?'区面積：':'町丁目面積：')+Math.round(a.area_m2).toLocaleString()+'㎡';const den=document.createElement('div');den.textContent='選択時間帯の密度：'+fmtDensityShort(density(a))+'件/100㎡';popup.append(area,den)}
  if(a.isWard){const p=document.createElement('div');p.textContent='区内の'+a.townCount.toLocaleString()+'町丁目の合計';popup.append(p);if(a.provisionalCount){const note=document.createElement('div');note.textContent='※所在地暫定推定の'+a.provisionalCount+'町名を含む';popup.append(note)}}
  else if(a.provisional){const p=document.createElement('div');p.textContent='※所在地は候補から暫定推定';popup.append(p)}
  popup.hidden=false;const r=canvas.getBoundingClientRect(),w=popup.offsetWidth,h=popup.offsetHeight;
@@ -232,12 +233,12 @@ async function init(){try{
  wardLabels=wards.map(a=>({name:a.props.city.replace(/^大阪市/,''),p:merc(...a.props.label),kind:'ward'}));
  cityPlaces=places.filter(p=>inPolygon(p.p,cityScope));
  const map=new Map();for(const layer of areas){const p=layer.props,key=p.city+'|'+p.town;let a=map.get(key);if(!a){a={city:p.city,town:p.town,hours:p.hours,total:p.total,area_m2:Number(p.area_m2),provisional:!!p.provisional,layers:[]};if(!Number.isFinite(a.area_m2)||a.area_m2<=0)throw Error('町丁目面積がありません：'+p.city+' '+p.town);map.set(key,a)}a.layers.push(layer);layer.group=a}allGroups=[...map.values()];
- const wardMap=new Map(wards.map(layer=>{const a={city:layer.props.city,town:'',hours:Array(24).fill(0),total:0,provisionalCount:0,townCount:0,isWard:true,layers:[layer]};layer.group=a;return [a.city,a]}));
+ const wardMap=new Map(wards.map(layer=>{const a={city:layer.props.city,town:'',hours:Array(24).fill(0),total:0,area_m2:Number(layer.props.area_m2),provisionalCount:0,townCount:0,isWard:true,layers:[layer]};if(!Number.isFinite(a.area_m2)||a.area_m2<=0)throw Error('区面積がありません：'+a.city);layer.group=a;return [a.city,a]}));
  cityGroups=allGroups.filter(a=>wardMap.has(a.city));
  for(const a of cityGroups){const g=wardMap.get(a.city);g.townCount++;g.total+=Number(a.total);g.provisionalCount+=Number(a.provisional);a.hours.forEach((v,h)=>g.hours[h]+=Number(v||0))}
  wardGroups=[...wardMap.values()];
  index={roads:grid(roads),rail:grid(rail),allAreas:grid(areas),cityTownAreas:grid(areas.filter(a=>wardMap.has(a.props.city))),wardAreas:grid(wards),water:grid(water)};
- ready=true;applyView(true);$('loading').remove();console.info('GO Map Ver.5.2',allGroups.length,'町丁目、大阪市',cityGroups.length,'町丁目、',wardGroups.length,'区');
+ ready=true;applyView(true);$('loading').remove();console.info('GO Map Ver.5.3',allGroups.length,'町丁目、大阪市',cityGroups.length,'町丁目、',wardGroups.length,'区');
  }catch(e){$('loading').textContent='地図の読み込みに失敗しました。オンラインで再読込してください。 '+e.message;console.error(e)}}
 resize();if(width<=650)setPanel(true);addEventListener('resize',resize);if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
 init();if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').then(async()=>{await navigator.serviceWorker.ready;$('offline-status').textContent='オフライン利用準備完了';}).catch(()=>{$('offline-status').textContent='オフラインの準備に失敗しました';})}
