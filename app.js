@@ -102,26 +102,39 @@ function render(){queued=false;ctx.clearRect(0,0,width,height);ctx.fillStyle='#e
 function queue(){if(!queued){queued=true;requestAnimationFrame(render)}}
 function duration(){return timeSelect.value==='all'?24:timeSelect.value[0]==='b'?4:1}
 function count(a){const v=timeSelect.value;if(v==='all')return a.total;const start=Number(v.slice(1));return v[0]==='h'?Number(a.hours[start]||0):a.hours.slice(start,start+4).reduce((s,x)=>s+Number(x||0),0)}
+// Relative mode gives more resolution to the busiest locations; fixed mode is unchanged.
 const COLORS=['#a50f15','#d52b25','#ef5128','#f98732','#ffb72d','#f2d849','#a4cd63','#56b6a4','#65a7d5','#bcd6e8'];
-const RANKS=[0,.01,.03,.05,.10,.20,.35,.50,.75,1],RNAMES=['上位10','上位1%','上位3%','上位5%','上位10%','上位20%','上位35%','上位50%','上位75%','その他'];
 const FIXED=[160,80,40,20,10,5,2,1,.5,0];
+const RANK_LIMITS=[1,2,3,5,10,15,20,30,50,75,100,150,200,400,800,1000,1500,Infinity];
+const RANK_COLORS=['#710007','#a0000c','#c4151b','#e32d26','#f45c27','#fa9525','#facd42','#e0df48','#b8d64e','#87ca4d','#57b75e','#33a879','#1c9e97','#2d9fb4','#438bc2','#71a3d1','#9ebfdd','#c3d9eb'];
 function makeBins(sorted,fixed){
  if(fixed)return FIXED.map((min,i)=>({min,color:COLORS[i],label:i===9?'0超～0.5未満':i===0?'160以上':min+'～'+FIXED[i-1]+'未満'}));
  if(!sorted.length)return [];
- const bins=[];let previous=Infinity;
- RANKS.forEach((r,i)=>{const end=i===0?Math.min(10,sorted.length):Math.max(Math.min(10,sorted.length),Math.ceil(sorted.length*r));const min=sorted[end-1].value;
+ const bins=[];let covered=0,previous=Infinity;
+ RANK_LIMITS.forEach((limit,i)=>{
+  let end=Math.min(limit,sorted.length);
+  if(end<=covered)return;
+  const min=sorted[end-1].value;
   if(min>=previous)return;
-  let label=previous===Infinity?min.toLocaleString()+'件以上':min.toLocaleString()+'～'+(previous-1).toLocaleString()+'件';
-  if(previous!==Infinity&&min===previous-1)label=min.toLocaleString()+'件';
-  bins.push({min,color:COLORS[i],label,rank:RNAMES[i]});previous=min;
- });return bins
+  // Never split equal counts into different colours. Extend the effective rank boundary for ties.
+  while(end<sorted.length&&sorted[end].value===min)end++;
+  const from=covered+1,rank=from===end?from.toLocaleString()+'位':from.toLocaleString()+'～'+end.toLocaleString()+'位';
+  const label=previous===Infinity?min.toLocaleString()+'件以上':min===previous-1?min.toLocaleString()+'件':min.toLocaleString()+'～'+(previous-1).toLocaleString()+'件';
+  bins.push({min,color:RANK_COLORS[i],label,rank,from,end});previous=min;covered=end;
+ });
+ return bins
 }
-function colorFor(value,bins,fixed){if(value<=0)return '#e7ebed';const v=fixed?value/duration():value;return bins.find(b=>v>=b.min)?.color||COLORS.at(-1)}
+function colorFor(value,bins,fixed){if(value<=0)return '#e7ebed';const v=fixed?value/duration():value;return bins.find(b=>v>=b.min)?.color||(fixed?COLORS.at(-1):RANK_COLORS.at(-1))}
 function makeLegend(bins,fixed){
  legend.replaceChildren();
- const head=document.createElement('div');head.className='legend-title';head.textContent=fixed?'選択時間帯の1時間当たり（集計期間累計）':'選択時間帯の取得件数（順位・実数）';legend.append(head);
- const list=document.createElement('div');list.className='legend-grid';
- for(const b of bins){const row=document.createElement('div');row.className='legend-item';const sw=document.createElement('span');sw.className='swatch';sw.style.background=b.color;const t=document.createElement('span');t.textContent=b.label+(fixed?'': '');if(b.rank)t.title=b.rank;row.append(sw,t);list.append(row)}
+ const head=document.createElement('div');head.className='legend-title';head.textContent=fixed?'選択時間帯の1時間当たり（集計期間累計）':'取得実績の順位・件数（同件数は同色）';legend.append(head);
+ const list=document.createElement('div');list.className='legend-grid'+(fixed?'':' rank-legend');
+ for(const b of bins){
+  const row=document.createElement('div');row.className='legend-item';const sw=document.createElement('span');sw.className='swatch';sw.style.background=b.color;
+  const t=document.createElement('span');t.className='legend-text';
+  if(b.rank){const r=document.createElement('strong');r.className='legend-rank';r.textContent=b.rank;const n=document.createElement('span');n.className='legend-count';n.textContent=b.label;t.append(r,n)}else t.textContent=b.label;
+  row.append(sw,t);list.append(row)
+ }
  const zero=document.createElement('div');zero.className='legend-item';const sw=document.createElement('span');sw.className='swatch';sw.style.background='#e7ebed';const t=document.createElement('span');t.textContent='実績なし';zero.append(sw,t);list.append(zero);legend.append(list)
 }
 function update(){if(!ready)return;const sorted=groups.map(a=>({a,value:count(a)})).filter(x=>x.value>0).sort((x,y)=>y.value-x.value||x.a.city.localeCompare(y.a.city,'ja')||x.a.town.localeCompare(y.a.town,'ja'));
@@ -169,7 +182,7 @@ async function init(){try{
  index={roads:grid(roads),rail:grid(rail),areas:grid(areas),water:grid(water)};
  const map=new Map();for(const layer of areas){const p=layer.props,key=p.city+'|'+p.town;let a=map.get(key);if(!a){a={city:p.city,town:p.town,hours:p.hours,total:p.total,provisional:!!p.provisional,layers:[]};map.set(key,a)}a.layers.push(layer);layer.group=a}groups=[...map.values()];
  const b=scopeUnion.bounds,mx=(b[2]-b[0])*.045,my=(b[3]-b[1])*.045;world=[b[0]-mx,b[1]-my,b[2]+mx,b[3]+my];
- ready=true;resize();fitWorld();update();$('loading').remove();console.info('GO Map Ver.4',groups.length,'町丁目',areas.length,'境界');
+ ready=true;resize();fitWorld();update();$('loading').remove();console.info('GO Map Ver.4.3',groups.length,'町丁目',areas.length,'境界');
  }catch(e){$('loading').textContent='地図の読み込みに失敗しました。オンラインで再読込してください。 '+e.message;console.error(e)}}
 resize();if(width<=650)setPanel(true);addEventListener('resize',resize);if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
 init();if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').then(async()=>{await navigator.serviceWorker.ready;$('offline-status').textContent='オフライン利用準備完了';}).catch(()=>{$('offline-status').textContent='オフラインの準備に失敗しました';})}
